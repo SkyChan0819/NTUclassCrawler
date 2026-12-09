@@ -5,6 +5,7 @@ import pandas as pd
 import time
 import argparse
 import ast
+import json
 
 class Crawler():
 
@@ -123,7 +124,7 @@ For example, if you type "--search-opt Title=積體電路,Classroom=電二", you
 
     def getMaximumPage(self):
         doc = requests.get(
-            'http://gra206.aca.ntu.edu.tw/classrm/index.php/acarm/webcr-use1-new?Type=1&page={}&SYearDDL={}&BuildingDDL={}&Week={}&Capacity=1&SelectButton=%E6%9F%A5%E8%A9%A2'
+            'https://gra206.aca.ntu.edu.tw/classrm/index.php/acarm/webcr-use1-new?Type=1&page={}&SYearDDL={}&BuildingDDL={}&Week={}&Capacity=1&SelectButton=%E6%9F%A5%E8%A9%A2'
             .format(1, self.args.semester, self.args.building, 1))
         doc.encoding = 'UTF-8'
         doc = doc.text
@@ -153,7 +154,7 @@ For example, if you type "--search-opt Title=積體電路,Classroom=電二", you
         for week in range(1, 6):
             for page in range(1, self.args.page+1):
                 doc = requests.get(
-                    'http://gra206.aca.ntu.edu.tw/classrm/index.php/acarm/webcr-use1-new',
+                    'https://gra206.aca.ntu.edu.tw/classrm/index.php/acarm/webcr-use1-new',
                     params={
                         'Type': '1',
                         'page': str(page),
@@ -161,16 +162,16 @@ For example, if you type "--search-opt Title=積體電路,Classroom=電二", you
                         'BuildingDDL': self.args.building,
                         'Week': str(week),
                         'Capacity': '1',
-                        'SelectButton': '%E6%9F%A5%E8%A9%A2'
+                        'SelectButton': '查詢'
                     })
                 doc.encoding = 'UTF-8'
                 doc = doc.text
                 soup = BeautifulSoup(doc, 'lxml')
                 script = soup.select("#ContentPlaceHolder1 > script")[0]
                 # All course data in this page can be found in varaible timeDT
-                map_search = re.search('timeDT\s*=\s*(.*?}])\s*;', str(script))
+                map_search = re.search(r'timeDT\s*=\s*(.*?}])\s*;', str(script), re.S)
                 # Convert to array from string
-                course_info = ast.literal_eval(map_search[1])
+                course_info = json.loads(map_search[1])
                 for classroom in course_info:
                     if(len(classroom.keys())==2):
                         continue
