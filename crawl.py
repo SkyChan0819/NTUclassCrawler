@@ -67,7 +67,7 @@ class Crawler():
 
         parser.add_argument(
             "-s", "--save", help='''Store the result. You can specify your filename.
-Please use .xls or .xlsx as filename extension.''', const="result.xls", action="store", nargs="?")
+Please use .xlsx as filename extension.''', const="result.xlsx", action="store", nargs="?")
 
 #         parser.add_argument(
 #             "-s", "--save", help='''Store the result. You can specify your filename.

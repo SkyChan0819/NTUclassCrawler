@@ -6,15 +6,6 @@ import argparse
 import json
 
 
-def _hash_st_secrets(secrets) -> int:
-    """                                                                                                  
-    An st.cache hash_func to hash st.secrets objects. The hash should change
-    whenever the underyling secrets object changes.
-    """
-    hash_just_the_secrets = hash(json.dumps(st.secrets._secrets))
-    return hash_just_the_secrets
-
-
 def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -22,7 +13,7 @@ def parse_args():
     return parser.parse_args()
 
 
-@st.cache(hash_funcs={type(st.secrets): _hash_st_secrets})
+@st.cache_data
 def read_df(local=False):
     if local:
         try:
@@ -63,12 +54,12 @@ def main(local=False):
     st.write("""
     # 台大 110 年課表查詢""")
 
-    col1, col2 = st.beta_columns((7, 4))
+    col1, col2 = st.columns((7, 4))
     with col1:
         search_txt = st.text_input(
             '輸入課程名稱/ID/老師名稱', '')
 
-        need_help = st.beta_expander('需要幫忙嗎 👉')
+        need_help = st.expander('需要幫忙嗎 👉')
         with need_help:
             st.markdown(
                 """輸入**課程名稱**或是**課程 ID** 或是**老師名稱**。不能夠同時輸入課程名稱和老師名稱。""", unsafe_allow_html=True)
@@ -91,7 +82,7 @@ def main(local=False):
 
     with st.form("date_picker"):
         st.write("選擇上課日")
-        cols = st.beta_columns(7)
+        cols = st.columns(7)
         for i, col in enumerate(cols):
             st.session_state['days_select'][i] = col.checkbox(
                 days[i])
@@ -105,7 +96,7 @@ def main(local=False):
             days_select = st.session_state['days_select']
             pass
 
-    other_info = st.beta_expander('其他資訊 🔗')
+    other_info = st.expander('其他資訊 🔗')
     with other_info:
         st.markdown("""一些常用連結：
 
