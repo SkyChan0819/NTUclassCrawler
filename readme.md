@@ -42,6 +42,16 @@ You can execute this program either in GUI or terminal. In addition, the website
 #### Demo
 <img src="./img/sample_GUI.gif">
 
+圖形介面功能：
+
++ 結果以表格呈現，點欄位標題可排序（時間依星期與節次排序）
++ 關鍵字（課名、老師、教室、課號）與系所即時篩選，抓一次資料即可反覆篩選
++ 進度條、停止按鈕；連線或網站格式錯誤時會跳出說明
++ 「匯出 Excel」匯出目前表格中顯示的課程；Ctrl+C 複製選取的列
++ 支援 Windows 高解析度螢幕（不再模糊）
+
+The GUI shows results in a sortable table with live keyword and department filters, a progress bar, a stop button, Excel export of the rows shown, and sharp rendering on high-DPI Windows screens.
+
 共有兩種方法可執行GUI程式。
 
 There are two ways to use this program.
