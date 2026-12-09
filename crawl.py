@@ -5,6 +5,8 @@ import pandas as pd
 import time
 import argparse
 import ast
+import json
+from departments import department_of, matches_department
 
 class Crawler():
 
@@ -66,7 +68,7 @@ class Crawler():
 
         parser.add_argument(
             "-s", "--save", help='''Store the result. You can specify your filename.
-Please use .xls or .xlsx as filename extension.''', const="result.xls", action="store", nargs="?")
+Please use .xlsx as filename extension.''', const="result.xlsx", action="store", nargs="?")
 
 #         parser.add_argument(
 #             "-s", "--save", help='''Store the result. You can specify your filename.
@@ -81,6 +83,12 @@ The percentage sign means search for all buildings.''', default=9, dest="buildin
                      "B", "共同", "普通", "新生", "綜合", "博雅", "%"]
         )
         parser.add_argument(
+            "-d", "--dept", help='''Only keep courses of these departments. Comma separated
+department codes or names, e.g. "921", "9210", "電機", "資工,電機".
+Names may be abbreviated ("資工" matches "資訊工程學系").
+Courses of a department can be in any building, so use it with "-b %%".''', default="")
+
+        parser.add_argument(
             "--search-opt", dest="searchOpt", help='''
 Comma separated values to specifiy search options e.g. "Title=積體電路,Classroom=電二"
 The avaliable args include:
@@ -90,6 +98,7 @@ The avaliable args include:
     "Instructor": Teacher name
     "Classroom": Schedule Classroom
     "Time": The time of course
+    "Department": Department name
 
 For example, if you type "--search-opt Title=積體電路,Classroom=電二", you may get the following result:
             Id Class        Title Instructor Classroom    Time
@@ -106,24 +115,26 @@ For example, if you type "--search-opt Title=積體電路,Classroom=電二", you
         self.args = args
 
     def transformTime(self, time):
-        day = time[1]
-        periods = time[4:]
-        periods = periods.split('~')
+        # Format: "(一) 9:10~12:10". The end time may be either the real end
+        # of the last period (current site) or the start of the last period
+        # (older data). Take every period that starts inside [start, end].
+        def toMinutes(t):
+            h, m = t.strip().split(':')
+            return int(h) * 60 + int(m)
 
-        if(periods[0] == periods[1]):  # only one session
-            return day+self.periodDict[periods[0]]
-        else:  # more than one session
-            return_str = ""
-            start = self.periodKey.index(periods[0])
-            end = self.periodKey.index(periods[1])+1
-            return_str = ','.join(self.periodDict[k]
-                                  for k in self.periodKey[start:end])
-
-            return day+return_str
+        match = re.match(r'\s*\((.)\)\s*(\d{1,2}:\d{2})\s*~\s*(\d{1,2}:\d{2})', time)
+        if not match:
+            return time
+        day, start, end = match[1], toMinutes(match[2]), toMinutes(match[3])
+        periods = [self.periodDict[k] for k in self.periodKey
+                   if start <= toMinutes(k) <= end]
+        if not periods:
+            return time
+        return day + ','.join(periods)
 
     def getMaximumPage(self):
         doc = requests.get(
-            'http://gra206.aca.ntu.edu.tw/classrm/index.php/acarm/webcr-use1-new?Type=1&page={}&SYearDDL={}&BuildingDDL={}&Week={}&Capacity=1&SelectButton=%E6%9F%A5%E8%A9%A2'
+            'https://gra206.aca.ntu.edu.tw/classrm/index.php/acarm/webcr-use1-new?Type=1&page={}&SYearDDL={}&BuildingDDL={}&Week={}&Capacity=1&SelectButton=%E6%9F%A5%E8%A9%A2'
             .format(1, self.args.semester, self.args.building, 1))
         doc.encoding = 'UTF-8'
         doc = doc.text
@@ -150,10 +161,10 @@ For example, if you type "--search-opt Title=積體電路,Classroom=電二", you
         if(not self.args.page):
             self.getMaximumPage()
 
-        for week in range(1, 6):
+        for week in range(1, 7):  # Monday to Saturday
             for page in range(1, self.args.page+1):
                 doc = requests.get(
-                    'http://gra206.aca.ntu.edu.tw/classrm/index.php/acarm/webcr-use1-new',
+                    'https://gra206.aca.ntu.edu.tw/classrm/index.php/acarm/webcr-use1-new',
                     params={
                         'Type': '1',
                         'page': str(page),
@@ -161,16 +172,16 @@ For example, if you type "--search-opt Title=積體電路,Classroom=電二", you
                         'BuildingDDL': self.args.building,
                         'Week': str(week),
                         'Capacity': '1',
-                        'SelectButton': '%E6%9F%A5%E8%A9%A2'
+                        'SelectButton': '查詢'
                     })
                 doc.encoding = 'UTF-8'
                 doc = doc.text
                 soup = BeautifulSoup(doc, 'lxml')
                 script = soup.select("#ContentPlaceHolder1 > script")[0]
                 # All course data in this page can be found in varaible timeDT
-                map_search = re.search('timeDT\s*=\s*(.*?}])\s*;', str(script))
+                map_search = re.search(r'timeDT\s*=\s*(.*?}])\s*;', str(script), re.S)
                 # Convert to array from string
-                course_info = ast.literal_eval(map_search[1])
+                course_info = json.loads(map_search[1])
                 for classroom in course_info:
                     if(len(classroom.keys())==2):
                         continue
@@ -181,7 +192,7 @@ For example, if you type "--search-opt Title=積體電路,Classroom=電二", you
                         course = classroom[session]["Info"][0]
                         # Add class number.
                         # some class is instructed by only one prof,so there is no class number.
-                        if(course['cr_clas'] == ''):
+                        if(not (course['cr_clas'] or '').strip()):
                             course['cr_clas'] = "00"
                         # else:
                         #     # bad course
@@ -194,9 +205,12 @@ For example, if you type "--search-opt Title=積體電路,Classroom=電二", you
                             "Instructor": course['cr_tenam'],
                             "Classroom": course['cr_no'],  # Schedule Classroom
                             "Time": course['cr_time'],
+                            "Department": department_of(course['cr_cono']),
                         }
                         dict["Time"] = self.transformTime(dict["Time"])
 
+                        if(not matches_department(dict["Id"], self.args.dept)):
+                            continue
                         if(not self.checkSearchOpts(dict)):
                             continue
 

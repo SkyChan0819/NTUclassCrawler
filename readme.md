@@ -42,6 +42,16 @@ You can execute this program either in GUI or terminal. In addition, the website
 #### Demo
 <img src="./img/sample_GUI.gif">
 
+圖形介面功能：
+
++ 結果以表格呈現，點欄位標題可排序（時間依星期與節次排序）
++ 關鍵字（課名、老師、教室、課號）與系所即時篩選，抓一次資料即可反覆篩選
++ 進度條、停止按鈕；連線或網站格式錯誤時會跳出說明
++ 「匯出 Excel」匯出目前表格中顯示的課程；Ctrl+C 複製選取的列
++ 支援 Windows 高解析度螢幕（不再模糊）
+
+The GUI shows results in a sortable table with live keyword and department filters, a progress bar, a stop button, Excel export of the rows shown, and sharp rendering on high-DPI Windows screens.
+
 共有兩種方法可執行GUI程式。
 
 There are two ways to use this program.
@@ -84,13 +94,17 @@ optional arguments:
   -p PAGE, --page PAGE  Assign the maximum page of each day.
   -s [SAVE], --save [SAVE]
                         Store the result. You can specify your filename.
-                        Please use .xls or .xlsx as filename extension.
+                        Please use .xlsx as filename extension.
   -b {1,2,3,4,5,6,7,8,9,A,B,共同,普通,新生,綜合,博雅,%}
                         Specify the building you want to query.
                         If the building belongs to a college(ex:College of Electrical Engineering and Computer Science),
                         use the code of that college(ex:9),or simply type the name of the building(ex:博雅).
                         The percentage sign means search for all buildings.
                         The default is set as 9.
+  -d DEPT, --dept DEPT  Only keep courses of these departments. Comma separated
+                        department codes or names, e.g. "921", "9210", "電機", "資工,電機".
+                        Names may be abbreviated ("資工" matches "資訊工程學系").
+                        Courses of a department can be in any building, so use it with "-b %".
   --search-opt SEARCHOPT
 
                         Comma separated values to specify search options e.g. "Title=積體電路,Classroom=電二"
@@ -132,6 +146,13 @@ A common way of using this program is to download all of the courses into a xlsx
 ```
 python3 crawl.py -b % --save course.xlsx --semester 1101
 ```
+依科系篩選：以下指令會找出 115-2 電機系／所與資工系／所的所有課程（系所代碼取自課程識別碼前三碼，名稱可縮寫）。
+
+To keep only the courses of some departments, use `--dept` with department codes or (abbreviated) names:
+```
+python3 crawl.py -b % --dept 電機,資工 --save eecs.xlsx --semester 1152
+```
+The department list is in `departments.py`. Run `python3 update_departments.py` to refresh it from the NTU course website.
 
 ### Local Wep App Deployment
 
@@ -185,10 +206,12 @@ This part serves for people who want to deploy locally.
     ```
     optional arguments:
     -h, --help           show this help message and exit
-    --semester SEMESTER  Select the semester you want to query
+    --semester SEMESTER  Select the semester you want to query, e.g. 1152.
+                         "latest" (default) uses the newest semester on the website.
     --toCSV              Export csv file
     -d, --deploy         Deploy your site locally
     -f, --force          Override current course.xlsx file
+    --min-courses N      Refuse to write course.csv if fewer courses were found. Default: 100.
     ```
 
     + If `deploy` command is not passed, the app won't be deployed.
@@ -205,3 +228,35 @@ This part serves for people who want to deploy locally.
       Local URL: http://localhost:8501
       Network URL: http://192.168.2.235:8501
     ```
+
+### Deploy to Streamlit Community Cloud（部署到網路）
+
+網頁版只讀取事先抓好的 `course.csv`，不會在使用者開啟網頁時即時爬取（全校爬一次約需 10 分鐘以上）。
+
+The web app reads a pre-crawled `course.csv`; it does not crawl when someone opens the page.
+
+1. 產生資料並推上 GitHub（或等下方的自動更新排程產生）：
+
+    ```sh
+    python3 run_app.py --force --toCSV
+    git add course.csv && git commit -m "Update course data" && git push
+    ```
+
+2. 到 <https://share.streamlit.io> 以 GitHub 登入，按「Create app」，選擇此倉庫、要部署的分支，Main file path 填 `app.py`。
+3. 在「Advanced settings」選 Python 3.12，並在 Secrets 填入 `course.csv` 的網址（請換成你的帳號、倉庫與分支）：
+
+    ```toml
+    [db]
+    url = "https://raw.githubusercontent.com/<user>/NTUclassCrawler/master/course.csv"
+    ```
+
+4. 按「Deploy」。網頁每小時會重新讀取一次資料，更新 `course.csv` 後不需要重新啟動。
+
+#### 自動更新資料（GitHub Actions）
+
+`.github/workflows/update-courses.yml` 每天台灣時間 03:23 會自動爬取最新學期並更新 `course.csv`，只有課程內容有變動時才會 commit。也可以在 GitHub 的 Actions 分頁選擇「Update course data」→「Run workflow」手動執行，並指定學期（例如 `1152`）。
+
+The workflow re-crawls the newest semester every day and commits `course.csv` only when the course data changed. You can also run it manually from the Actions tab.
+
++ Fork 出來的倉庫預設停用 Actions，請先到 Actions 分頁啟用。
++ 若爬到的課程少於 100 門（例如網站維護中），排程會失敗且不會覆蓋既有資料。

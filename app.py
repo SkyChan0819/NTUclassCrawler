@@ -4,15 +4,7 @@ import numpy as np
 import re
 import argparse
 import json
-
-
-def _hash_st_secrets(secrets) -> int:
-    """                                                                                                  
-    An st.cache hash_func to hash st.secrets objects. The hash should change
-    whenever the underyling secrets object changes.
-    """
-    hash_just_the_secrets = hash(json.dumps(st.secrets._secrets))
-    return hash_just_the_secrets
+from departments import department_of
 
 
 def parse_args():
@@ -22,16 +14,26 @@ def parse_args():
     return parser.parse_args()
 
 
-@st.cache(hash_funcs={type(st.secrets): _hash_st_secrets})
+def semester_title(semester):
+    """'1152' -> '115 學年度第 2 學期'."""
+    semester = str(semester).strip()
+    if len(semester) == 4 and semester.isdigit():
+        return '{} 學年度第 {} 學期'.format(int(semester[:3]), semester[3])
+    return semester
+
+
+# Re-read the data every hour so a newly published course.csv shows up
+# without restarting the app.
+@st.cache_data(ttl=3600)
 def read_df(local=False):
     if local:
         try:
-            course_df = pd.read_csv('course.csv', index_col=0)
+            course_df = pd.read_csv('course.csv', index_col=0, dtype=str, keep_default_na=False)
         except pd.errors.EmptyDataError:
             print('Local course.csv not found, please try `python run_app.py --force` to fetch all data available.')
     else:
         course_df = pd.read_csv(
-            st.secrets['db']['url'], index_col=0)
+            st.secrets['db']['url'], index_col=0, dtype=str, keep_default_na=False)
     return course_df
 
 
@@ -45,6 +47,10 @@ def pre_processing(course_df):
     # course_df['Period'] = course_df['Time'].apply(
     #     lambda x: re.findall(r'[^\u4e00-\u9fff]+', x)[0])
     course_df['Title'] = course_df.Title.apply(lambda x: x.strip())
+    if 'Department' in course_df.columns:
+        course_df['Department'] = course_df.Department.apply(lambda x: str(x).strip())
+    else:  # data crawled before the Department column existed
+        course_df['Department'] = course_df.Id.apply(department_of)
     # course_df['Period'] = course_df.Period.apply(lambda x: x.strip())
     return course_df
 
@@ -60,15 +66,29 @@ def main(local=False):
     with st.spinner('讀取資料中⋯'):
         course_df = read_df(local)
         course_df = pre_processing(course_df.copy())
-    st.write("""
-    # 台大 110 年課表查詢""")
 
-    col1, col2 = st.beta_columns((7, 4))
+    # Metadata columns written by run_app.py; not shown in the table.
+    semester = course_df['Semester'].iloc[0] if 'Semester' in course_df.columns and len(course_df) else ''
+    updated = course_df['Updated'].iloc[0] if 'Updated' in course_df.columns and len(course_df) else ''
+    course_df = course_df.drop(columns=[c for c in ('Semester', 'Updated') if c in course_df.columns])
+
+    if semester:
+        st.title('台大 {} 課表查詢'.format(semester_title(semester)))
+    else:
+        st.title('台大課表查詢')
+    if updated:
+        st.caption('資料來源：台大上課教室看板　｜　資料更新：{}'.format(updated))
+
+    col1, col2 = st.columns((7, 4))
     with col1:
         search_txt = st.text_input(
             '輸入課程名稱/ID/老師名稱', '')
 
-        need_help = st.beta_expander('需要幫忙嗎 👉')
+        dept_select = st.multiselect(
+            '選擇系所（可複選，可輸入關鍵字搜尋）',
+            sorted(course_df['Department'].unique()))
+
+        need_help = st.expander('需要幫忙嗎 👉')
         with need_help:
             st.markdown(
                 """輸入**課程名稱**或是**課程 ID** 或是**老師名稱**。不能夠同時輸入課程名稱和老師名稱。""", unsafe_allow_html=True)
@@ -91,7 +111,7 @@ def main(local=False):
 
     with st.form("date_picker"):
         st.write("選擇上課日")
-        cols = st.beta_columns(7)
+        cols = st.columns(7)
         for i, col in enumerate(cols):
             st.session_state['days_select'][i] = col.checkbox(
                 days[i])
@@ -105,7 +125,7 @@ def main(local=False):
             days_select = st.session_state['days_select']
             pass
 
-    other_info = st.beta_expander('其他資訊 🔗')
+    other_info = st.expander('其他資訊 🔗')
     with other_info:
         st.markdown("""一些常用連結：
 
@@ -117,6 +137,8 @@ def main(local=False):
                     """, unsafe_allow_html=True)
 
     df = course_df
+    if dept_select:
+        df = df[df['Department'].isin(dept_select)]
 
     def in_list(x, date_opt):
         if date_opt == 'Subset':
@@ -140,7 +162,7 @@ def main(local=False):
                     search_txt) | df['Id'].str.contains(search_txt))][view_options]
             else:
                 display_df = df[(df['Title'].str.contains(search_txt) | df['Instructor'].str.contains(
-                    search_txt) | df['Id'].str.contains(search_txt)) & course_df['raw_day'].apply(in_list, args=(date_opt,))][view_options]
+                    search_txt) | df['Id'].str.contains(search_txt)) & df['raw_day'].apply(in_list, args=(date_opt,))][view_options]
 
     st.write("""<style>
     tr:hover {background-color:#50536b42;

@@ -1,5 +1,6 @@
 *.xlsx
 *.csv
+!course.csv
 /data
 /__pycache__
 /images
