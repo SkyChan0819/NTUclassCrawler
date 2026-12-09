@@ -206,10 +206,12 @@ This part serves for people who want to deploy locally.
     ```
     optional arguments:
     -h, --help           show this help message and exit
-    --semester SEMESTER  Select the semester you want to query
+    --semester SEMESTER  Select the semester you want to query, e.g. 1152.
+                         "latest" (default) uses the newest semester on the website.
     --toCSV              Export csv file
     -d, --deploy         Deploy your site locally
     -f, --force          Override current course.xlsx file
+    --min-courses N      Refuse to write course.csv if fewer courses were found. Default: 100.
     ```
 
     + If `deploy` command is not passed, the app won't be deployed.
@@ -226,3 +228,35 @@ This part serves for people who want to deploy locally.
       Local URL: http://localhost:8501
       Network URL: http://192.168.2.235:8501
     ```
+
+### Deploy to Streamlit Community Cloud（部署到網路）
+
+網頁版只讀取事先抓好的 `course.csv`，不會在使用者開啟網頁時即時爬取（全校爬一次約需 10 分鐘以上）。
+
+The web app reads a pre-crawled `course.csv`; it does not crawl when someone opens the page.
+
+1. 產生資料並推上 GitHub（或等下方的自動更新排程產生）：
+
+    ```sh
+    python3 run_app.py --force --toCSV
+    git add course.csv && git commit -m "Update course data" && git push
+    ```
+
+2. 到 <https://share.streamlit.io> 以 GitHub 登入，按「Create app」，選擇此倉庫、要部署的分支，Main file path 填 `app.py`。
+3. 在「Advanced settings」選 Python 3.12，並在 Secrets 填入 `course.csv` 的網址（請換成你的帳號、倉庫與分支）：
+
+    ```toml
+    [db]
+    url = "https://raw.githubusercontent.com/<user>/NTUclassCrawler/master/course.csv"
+    ```
+
+4. 按「Deploy」。網頁每小時會重新讀取一次資料，更新 `course.csv` 後不需要重新啟動。
+
+#### 自動更新資料（GitHub Actions）
+
+`.github/workflows/update-courses.yml` 每天台灣時間 03:23 會自動爬取最新學期並更新 `course.csv`，只有課程內容有變動時才會 commit。也可以在 GitHub 的 Actions 分頁選擇「Update course data」→「Run workflow」手動執行，並指定學期（例如 `1152`）。
+
+The workflow re-crawls the newest semester every day and commits `course.csv` only when the course data changed. You can also run it manually from the Actions tab.
+
++ Fork 出來的倉庫預設停用 Actions，請先到 Actions 分頁啟用。
++ 若爬到的課程少於 100 門（例如網站維護中），排程會失敗且不會覆蓋既有資料。

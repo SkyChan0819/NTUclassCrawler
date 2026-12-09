@@ -1,0 +1,66 @@
+name: Update course data
+
+# Re-crawl the classroom board and publish course.csv for the Streamlit app.
+on:
+  schedule:
+    - cron: '23 19 * * *'   # every day at 03:23 Taiwan time (19:23 UTC)
+  workflow_dispatch:
+    inputs:
+      semester:
+        description: 'Semester to crawl, e.g. 1152 ("latest" = newest on the website)'
+        required: false
+        default: 'latest'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-courses
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install crawler dependencies
+        run: pip install requests beautifulsoup4 lxml pandas openpyxl
+
+      - name: Crawl the classroom board
+        env:
+          SEMESTER: ${{ github.event.inputs.semester || 'latest' }}
+        run: python run_app.py --semester "$SEMESTER" --force --toCSV --min-courses 100
+
+      - name: Keep the old file if only the update date changed
+        run: |
+          if git cat-file -e HEAD:course.csv 2>/dev/null; then
+            git show HEAD:course.csv > /tmp/old_course.csv
+            python - <<'PY'
+          import pandas as pd, subprocess
+          old = pd.read_csv('/tmp/old_course.csv', dtype=str, keep_default_na=False)
+          new = pd.read_csv('course.csv', dtype=str, keep_default_na=False)
+          drop = lambda df: df.drop(columns=[c for c in ('Updated',) if c in df.columns])
+          if drop(old).equals(drop(new)):
+              print('Course data unchanged; keeping the existing course.csv.')
+              subprocess.run(['git', 'checkout', '--', 'course.csv'], check=True)
+          PY
+          fi
+
+      - name: Commit course.csv
+        run: |
+          if [ -z "$(git status --porcelain course.csv)" ]; then
+            echo "Nothing to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add course.csv
+          git commit -m "Update course data ($(date -u +%Y-%m-%d))"
+          git push
