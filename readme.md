@@ -84,13 +84,17 @@ optional arguments:
   -p PAGE, --page PAGE  Assign the maximum page of each day.
   -s [SAVE], --save [SAVE]
                         Store the result. You can specify your filename.
-                        Please use .xls or .xlsx as filename extension.
+                        Please use .xlsx as filename extension.
   -b {1,2,3,4,5,6,7,8,9,A,B,共同,普通,新生,綜合,博雅,%}
                         Specify the building you want to query.
                         If the building belongs to a college(ex:College of Electrical Engineering and Computer Science),
                         use the code of that college(ex:9),or simply type the name of the building(ex:博雅).
                         The percentage sign means search for all buildings.
                         The default is set as 9.
+  -d DEPT, --dept DEPT  Only keep courses of these departments. Comma separated
+                        department codes or names, e.g. "921", "9210", "電機", "資工,電機".
+                        Names may be abbreviated ("資工" matches "資訊工程學系").
+                        Courses of a department can be in any building, so use it with "-b %".
   --search-opt SEARCHOPT
 
                         Comma separated values to specify search options e.g. "Title=積體電路,Classroom=電二"
@@ -132,6 +136,13 @@ A common way of using this program is to download all of the courses into a xlsx
 ```
 python3 crawl.py -b % --save course.xlsx --semester 1101
 ```
+依科系篩選：以下指令會找出 115-2 電機系／所與資工系／所的所有課程（系所代碼取自課程識別碼前三碼，名稱可縮寫）。
+
+To keep only the courses of some departments, use `--dept` with department codes or (abbreviated) names:
+```
+python3 crawl.py -b % --dept 電機,資工 --save eecs.xlsx --semester 1152
+```
+The department list is in `departments.py`. Run `python3 update_departments.py` to refresh it from the NTU course website.
 
 ### Local Wep App Deployment
 

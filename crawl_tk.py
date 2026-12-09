@@ -6,6 +6,7 @@ from time import sleep as Sleep
 import argparse
 import ast
 import json
+from departments import DEPARTMENTS, department_of, matches_department
 import tkinter as tk
 from tkinter.ttk import Combobox, Scrollbar, Frame, Label
 import threading
@@ -122,6 +123,7 @@ For example, if you type "--search-opt Title=積體電路,Classroom=電二", you
 
         args = parser.parse_args()
         args.searchOpt = parseOptArgs(args.searchOpt)
+        args.dept = ""
         self.args = args
 
     def getNecessaryInfo(self):
@@ -238,9 +240,12 @@ For example, if you type "--search-opt Title=積體電路,Classroom=電二", you
                             "Instructor": course['cr_tenam'],
                             "Classroom": course['cr_no'],  # Schedule Classroom
                             "Time": course['cr_time'],
+                            "Department": department_of(course['cr_cono']),
                         }
                         dict["Time"] = self.transformTime(dict["Time"])
 
+                        if(not matches_department(dict["Id"], self.args.dept)):
+                            continue
                         if(not self.checkSearchOpts(dict)):
                             continue
 
@@ -261,7 +266,7 @@ For example, if you type "--search-opt Title=積體電路,Classroom=電二", you
 
                         class_info.append(dict)
                 self.message_label.configure(
-                    text="========== Got {} courses information, until Page {} and Day {} ==========".format(len(class_info), page, week))
+                    text="========== Got {} courses information, until Page {} and Day {} ==========".format(len(class_info), page, week) + getattr(self, "status_hint", ""))
                 self.window.update_idletasks()
                 # print("========== Got", len(
                 # class_info), "courses information, until Page", page, "and Day", week, "==========")
@@ -306,10 +311,39 @@ For example, if you type "--search-opt Title=積體電路,Classroom=電二", you
                 trg = obj
                 method(trg, cols, rows)
 
+        dept_choices = ["全部"] + ["{} {}".format(code, name)
+                                  for code, name in DEPARTMENTS.items()]
+
+        def department_query(text):
+            # "全部" or empty: no filter. "921 電機工程學研究所": that code.
+            # Anything else typed by the user: code or (abbreviated) name.
+            text = text.strip()
+            if text in ("", "全部"):
+                return ""
+            if text in dept_choices:
+                return text.split(" ")[0]
+            return text
+
+        def filter_dept_choices(event):
+            if event.keysym in ("Up", "Down", "Return", "Escape", "Tab"):
+                return
+            text = comboboxDept.get().strip()
+            if text in ("", "全部"):
+                comboboxDept["values"] = dept_choices
+            else:
+                comboboxDept["values"] = ["全部"] + [
+                    choice for choice in dept_choices[1:]
+                    if matches_department(choice.split(" ")[0], text)]
+
         def start_to_crawl():
             self.args.semester = comboboxSemester.get()
             self.args.building = self.building_dict[comboboxBuilding.get()]
             self.args.target_week = self.week_dict[comboboxWeek.get()]
+            self.args.dept = department_query(comboboxDept.get())
+            if self.args.dept and self.args.building != "%":
+                self.status_hint = "\n提醒：系所的課可能開在其他建物，若要找齊請將「選擇建物/學院」設為「全部」"
+            else:
+                self.status_hint = ""
             self.getMaximumPage()
             if comboboxSaveOrNot.get() == "是":
                 filename = entryFileName.get()
@@ -404,21 +438,29 @@ For example, if you type "--search-opt Title=積體電路,Classroom=電二", you
         comboboxWeek.grid(column=0, row=5, sticky=align_mode)
         comboboxWeek.current(0)
 
+        textDept = tk.Label(div3, text="選擇系所（可輸入關鍵字，如：資工）")
+        textDept.grid(column=0, row=6, sticky=align_mode)
+
+        comboboxDept = Combobox(div3, values=dept_choices)
+        comboboxDept.grid(column=0, row=7, sticky=align_mode)
+        comboboxDept.current(0)
+        comboboxDept.bind("<KeyRelease>", filter_dept_choices)
+
         textSaveOrNot = tk.Label(div3, text="是否存檔為xlsx檔(建議存檔)")
-        textSaveOrNot.grid(column=0, row=6, sticky=align_mode)
+        textSaveOrNot.grid(column=0, row=8, sticky=align_mode)
 
         comboboxSaveOrNot = Combobox(div3,
                                      values=["是", "否"],
                                      state="readonly")
-        comboboxSaveOrNot.grid(column=0, row=7, sticky=align_mode)
+        comboboxSaveOrNot.grid(column=0, row=9, sticky=align_mode)
         comboboxSaveOrNot.current(0)
 
         textFileName = tk.Label(div3, text="檔名(須以.xlsx結尾，若不須存檔免填)")
-        textFileName.grid(column=0, row=8, sticky=align_mode)
+        textFileName.grid(column=0, row=10, sticky=align_mode)
 
         entryFileName = tk.Entry(div3)
         entryFileName.insert(0, "result.xlsx")
-        entryFileName.grid(column=0, row=9, sticky=align_mode)
+        entryFileName.grid(column=0, row=11, sticky=align_mode)
 
         # ----------------------------------- div4 ----------------------------------- #
 
@@ -435,7 +477,7 @@ For example, if you type "--search-opt Title=積體電路,Classroom=電二", you
 
         define_layout(div1)
         define_layout(div2)
-        define_layout(div3, rows=10)
+        define_layout(div3, rows=12)
         define_layout(div4)
 
         self.window = window

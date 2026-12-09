@@ -6,6 +6,7 @@ import time
 import argparse
 import ast
 import json
+from departments import department_of, matches_department
 
 class Crawler():
 
@@ -82,6 +83,12 @@ The percentage sign means search for all buildings.''', default=9, dest="buildin
                      "B", "共同", "普通", "新生", "綜合", "博雅", "%"]
         )
         parser.add_argument(
+            "-d", "--dept", help='''Only keep courses of these departments. Comma separated
+department codes or names, e.g. "921", "9210", "電機", "資工,電機".
+Names may be abbreviated ("資工" matches "資訊工程學系").
+Courses of a department can be in any building, so use it with "-b %%".''', default="")
+
+        parser.add_argument(
             "--search-opt", dest="searchOpt", help='''
 Comma separated values to specifiy search options e.g. "Title=積體電路,Classroom=電二"
 The avaliable args include:
@@ -91,6 +98,7 @@ The avaliable args include:
     "Instructor": Teacher name
     "Classroom": Schedule Classroom
     "Time": The time of course
+    "Department": Department name
 
 For example, if you type "--search-opt Title=積體電路,Classroom=電二", you may get the following result:
             Id Class        Title Instructor Classroom    Time
@@ -197,9 +205,12 @@ For example, if you type "--search-opt Title=積體電路,Classroom=電二", you
                             "Instructor": course['cr_tenam'],
                             "Classroom": course['cr_no'],  # Schedule Classroom
                             "Time": course['cr_time'],
+                            "Department": department_of(course['cr_cono']),
                         }
                         dict["Time"] = self.transformTime(dict["Time"])
 
+                        if(not matches_department(dict["Id"], self.args.dept)):
+                            continue
                         if(not self.checkSearchOpts(dict)):
                             continue
 

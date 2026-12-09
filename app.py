@@ -4,6 +4,7 @@ import numpy as np
 import re
 import argparse
 import json
+from departments import department_of
 
 
 def parse_args():
@@ -36,6 +37,10 @@ def pre_processing(course_df):
     # course_df['Period'] = course_df['Time'].apply(
     #     lambda x: re.findall(r'[^\u4e00-\u9fff]+', x)[0])
     course_df['Title'] = course_df.Title.apply(lambda x: x.strip())
+    if 'Department' in course_df.columns:
+        course_df['Department'] = course_df.Department.apply(lambda x: str(x).strip())
+    else:  # data crawled before the Department column existed
+        course_df['Department'] = course_df.Id.apply(department_of)
     # course_df['Period'] = course_df.Period.apply(lambda x: x.strip())
     return course_df
 
@@ -58,6 +63,10 @@ def main(local=False):
     with col1:
         search_txt = st.text_input(
             '輸入課程名稱/ID/老師名稱', '')
+
+        dept_select = st.multiselect(
+            '選擇系所（可複選，可輸入關鍵字搜尋）',
+            sorted(course_df['Department'].unique()))
 
         need_help = st.expander('需要幫忙嗎 👉')
         with need_help:
@@ -108,6 +117,8 @@ def main(local=False):
                     """, unsafe_allow_html=True)
 
     df = course_df
+    if dept_select:
+        df = df[df['Department'].isin(dept_select)]
 
     def in_list(x, date_opt):
         if date_opt == 'Subset':
@@ -131,7 +142,7 @@ def main(local=False):
                     search_txt) | df['Id'].str.contains(search_txt))][view_options]
             else:
                 display_df = df[(df['Title'].str.contains(search_txt) | df['Instructor'].str.contains(
-                    search_txt) | df['Id'].str.contains(search_txt)) & course_df['raw_day'].apply(in_list, args=(date_opt,))][view_options]
+                    search_txt) | df['Id'].str.contains(search_txt)) & df['raw_day'].apply(in_list, args=(date_opt,))][view_options]
 
     st.write("""<style>
     tr:hover {background-color:#50536b42;
