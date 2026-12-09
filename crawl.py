@@ -107,20 +107,22 @@ For example, if you type "--search-opt Title=積體電路,Classroom=電二", you
         self.args = args
 
     def transformTime(self, time):
-        day = time[1]
-        periods = time[4:]
-        periods = periods.split('~')
+        # Format: "(一) 9:10~12:10". The end time may be either the real end
+        # of the last period (current site) or the start of the last period
+        # (older data). Take every period that starts inside [start, end].
+        def toMinutes(t):
+            h, m = t.strip().split(':')
+            return int(h) * 60 + int(m)
 
-        if(periods[0] == periods[1]):  # only one session
-            return day+self.periodDict[periods[0]]
-        else:  # more than one session
-            return_str = ""
-            start = self.periodKey.index(periods[0])
-            end = self.periodKey.index(periods[1])+1
-            return_str = ','.join(self.periodDict[k]
-                                  for k in self.periodKey[start:end])
-
-            return day+return_str
+        match = re.match(r'\s*\((.)\)\s*(\d{1,2}:\d{2})\s*~\s*(\d{1,2}:\d{2})', time)
+        if not match:
+            return time
+        day, start, end = match[1], toMinutes(match[2]), toMinutes(match[3])
+        periods = [self.periodDict[k] for k in self.periodKey
+                   if start <= toMinutes(k) <= end]
+        if not periods:
+            return time
+        return day + ','.join(periods)
 
     def getMaximumPage(self):
         doc = requests.get(
@@ -151,7 +153,7 @@ For example, if you type "--search-opt Title=積體電路,Classroom=電二", you
         if(not self.args.page):
             self.getMaximumPage()
 
-        for week in range(1, 6):
+        for week in range(1, 7):  # Monday to Saturday
             for page in range(1, self.args.page+1):
                 doc = requests.get(
                     'https://gra206.aca.ntu.edu.tw/classrm/index.php/acarm/webcr-use1-new',
@@ -182,7 +184,7 @@ For example, if you type "--search-opt Title=積體電路,Classroom=電二", you
                         course = classroom[session]["Info"][0]
                         # Add class number.
                         # some class is instructed by only one prof,so there is no class number.
-                        if(course['cr_clas'] == ''):
+                        if(not (course['cr_clas'] or '').strip()):
                             course['cr_clas'] = "00"
                         # else:
                         #     # bad course
