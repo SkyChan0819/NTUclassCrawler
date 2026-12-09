@@ -154,7 +154,7 @@ class App:
         self.font_bold = base.copy()
         self.font_bold.configure(weight='bold')
         self.font_title = base.copy()
-        self.font_title.configure(size=15, weight='bold')
+        self.font_title.configure(size=14, weight='bold')
         self.font_section = base.copy()
         self.font_section.configure(size=10, weight='bold')
         self.font_small = base.copy()
@@ -197,7 +197,7 @@ class App:
                   darkcolor=[('disabled', '#93a8d8'), ('active', c['accent_hover'])])
 
         # Weekday toggles: pill buttons that turn blue when selected.
-        style.configure('Day.Toolbutton', padding=(self.px(9), self.px(4)), anchor='center',
+        style.configure('Day.Toolbutton', padding=(self.px(2), self.px(4)), anchor='center',
                         background=c['bg'], foreground=c['muted'], relief='flat', **flat)
         style.map('Day.Toolbutton',
                   background=[('selected', c['accent']), ('active', c['accent_light'])],
@@ -239,57 +239,128 @@ class App:
         root = self.root
         root.title(APP_TITLE)
         root.geometry('{}x{}'.format(self.px(1280), self.px(780)))
-        root.minsize(self.px(980), self.px(600))
-        root.columnconfigure(1, weight=1)
+        root.minsize(self.px(900), self.px(600))
+        root.columnconfigure(0, weight=1)
         root.rowconfigure(0, weight=1)
 
         outer = self.px(14)
-        sidebar = ttk.Frame(root, style='Card.TFrame', padding=self.px(18))
-        sidebar.grid(row=0, column=0, sticky='ns', padx=(outer, self.px(8)), pady=(outer, self.px(8)))
-        main = ttk.Frame(root, style='Card.TFrame', padding=self.px(14))
-        main.grid(row=0, column=1, sticky='nsew', padx=(0, outer), pady=(outer, self.px(8)))
-        status = ttk.Frame(root, padding=(outer, 0, outer, self.px(10)))
-        status.grid(row=1, column=0, columnspan=2, sticky='ew')
+        # Draggable divider between the sidebar and the table.
+        self.paned = tk.PanedWindow(root, orient='horizontal', bd=0, bg=COLORS['bg'],
+                                    sashwidth=self.px(10), sashrelief='flat',
+                                    sashcursor='sb_h_double_arrow', opaqueresize=True)
+        self.paned.grid(row=0, column=0, sticky='nsew', padx=outer, pady=(outer, self.px(8)))
 
-        self.build_sidebar(sidebar)
+        self.sidebar, sidebar_content = self.make_scrollable(self.paned)
+        main = ttk.Frame(self.paned, style='Card.TFrame', padding=self.px(14))
+        self.sidebar_options = dict(minsize=self.px(260), width=self.px(300), stretch='never')
+        self.paned.add(self.sidebar, **self.sidebar_options)
+        self.paned.add(main, minsize=self.px(480), stretch='always')
+        self.main = main
+        self.sidebar_visible = True
+
+        status = ttk.Frame(root, padding=(outer, 0, outer, self.px(10)))
+        status.grid(row=1, column=0, sticky='ew')
+
+        self.build_sidebar(sidebar_content)
         self.build_main(main)
         self.build_status(status)
+        root.bind('<Control-b>', lambda e: self.toggle_sidebar())
+
+    def make_scrollable(self, parent):
+        """A card whose content scrolls vertically when it does not fit."""
+        outer = ttk.Frame(parent, style='Card.TFrame')
+        outer.rowconfigure(0, weight=1)
+        outer.columnconfigure(0, weight=1)
+        canvas = tk.Canvas(outer, bg=COLORS['card'], highlightthickness=0, bd=0)
+        scrollbar = ttk.Scrollbar(outer, orient='vertical', command=canvas.yview)
+        canvas.configure(yscrollcommand=scrollbar.set)
+        canvas.grid(row=0, column=0, sticky='nsew')
+        content = ttk.Frame(canvas, style='Card.TFrame', padding=self.px(18))
+        window = canvas.create_window(0, 0, window=content, anchor='nw')
+
+        def update(event=None):
+            canvas.itemconfigure(window, width=canvas.winfo_width())
+            needed = content.winfo_reqheight()
+            canvas.configure(scrollregion=(0, 0, 0, needed))
+            if needed > canvas.winfo_height():
+                scrollbar.grid(row=0, column=1, sticky='ns')
+            else:
+                scrollbar.grid_remove()
+                canvas.yview_moveto(0)
+
+        canvas.bind('<Configure>', update)
+        content.bind('<Configure>', update)
+
+        def on_wheel(event):
+            if not scrollbar.winfo_ismapped():
+                return
+            if event.num == 4:
+                canvas.yview_scroll(-3, 'units')
+            elif event.num == 5:
+                canvas.yview_scroll(3, 'units')
+            else:
+                canvas.yview_scroll(int(-event.delta / (120 if sys.platform == 'win32' else 1)), 'units')
+
+        def bind_wheel(event):
+            for sequence in ('<MouseWheel>', '<Button-4>', '<Button-5>'):
+                canvas.bind_all(sequence, on_wheel)
+
+        def unbind_wheel(event):
+            for sequence in ('<MouseWheel>', '<Button-4>', '<Button-5>'):
+                canvas.unbind_all(sequence)
+
+        outer.bind('<Enter>', bind_wheel)
+        outer.bind('<Leave>', unbind_wheel)
+        return outer, content
+
+    def toggle_sidebar(self):
+        if self.sidebar_visible:
+            self.sidebar_options['width'] = self.sidebar.winfo_width()
+            self.paned.forget(self.sidebar)
+            self.toggle_button.configure(text='▶ 顯示搜尋欄')
+        else:
+            self.paned.add(self.sidebar, before=self.main, **self.sidebar_options)
+            self.toggle_button.configure(text='◀ 收合搜尋欄')
+        self.sidebar_visible = not self.sidebar_visible
 
     def build_sidebar(self, parent):
-        field_gap = (self.px(14), self.px(4))
+        field_gap = (self.px(12), self.px(4))
+        section_gap = (self.px(18), self.px(2))
         parent.columnconfigure(0, weight=1)
 
         ttk.Label(parent, text=APP_TITLE, style='Title.TLabel').grid(sticky='w')
         ttk.Label(parent, text='資料來源：台大上課教室看板', style='Muted.TLabel').grid(
             sticky='w', pady=(self.px(2), self.px(6)))
 
+        # ---- Step 1: what to download --------------------------------- #
         ttk.Separator(parent).grid(sticky='ew', pady=(self.px(6), 0))
-        ttk.Label(parent, text='查詢範圍', style='Section.TLabel').grid(sticky='w', pady=field_gap)
+        ttk.Label(parent, text='① 查詢範圍', style='Section.TLabel').grid(sticky='w', pady=section_gap)
 
-        ttk.Label(parent, text='學期', style='Card.TLabel').grid(sticky='w')
-        self.semester_box = ttk.Combobox(parent, state='readonly', width=24)
-        self.semester_box.grid(sticky='ew', pady=(self.px(4), 0))
+        ttk.Label(parent, text='學期', style='Card.TLabel').grid(sticky='w', pady=field_gap)
+        self.semester_box = ttk.Combobox(parent, state='readonly', width=18)
+        self.semester_box.grid(sticky='ew')
 
         ttk.Label(parent, text='建物／學院', style='Card.TLabel').grid(sticky='w', pady=field_gap)
-        self.building_box = ttk.Combobox(parent, state='readonly', width=24)
+        self.building_box = ttk.Combobox(parent, state='readonly', width=18)
         self.building_box.grid(sticky='ew')
 
         ttk.Label(parent, text='上課日', style='Card.TLabel').grid(sticky='w', pady=field_gap)
         days_frame = ttk.Frame(parent, style='Card.TFrame')
-        days_frame.grid(sticky='w')
+        days_frame.grid(sticky='ew')
         self.day_vars = []
         for i, day in enumerate(board.DAYS):
             var = tk.BooleanVar(value=True)
+            days_frame.columnconfigure(i, weight=1, uniform='day')
             ttk.Checkbutton(days_frame, text=day, variable=var, style='Day.Toolbutton',
-                            width=2).grid(row=0, column=i, padx=(0, self.px(5)))
+                            width=2).grid(row=0, column=i, sticky='ew',
+                                          padx=(0, self.px(4) if i < 5 else 0))
             self.day_vars.append(var)
 
-        ttk.Label(parent, text='查詢全校約需 10 分鐘，\n只查一個學院會快很多。',
-                  style='Muted.TLabel', justify='left').grid(
-            sticky='w', pady=(self.px(14), 0))
+        ttk.Label(parent, text='查詢全校約需 10 分鐘，只查一個學院會快很多。',
+                  style='Muted.TLabel', justify='left').grid(sticky='w', pady=(self.px(10), 0))
 
         buttons = ttk.Frame(parent, style='Card.TFrame')
-        buttons.grid(sticky='ew', pady=(self.px(12), 0))
+        buttons.grid(sticky='ew', pady=(self.px(10), 0))
         buttons.columnconfigure(0, weight=3)
         buttons.columnconfigure(1, weight=2)
         self.start_button = ttk.Button(buttons, text='開始搜尋', style='Accent.TButton',
@@ -298,38 +369,65 @@ class App:
         self.stop_button = ttk.Button(buttons, text='停止', command=self.stop_crawl)
         self.stop_button.grid(row=0, column=1, sticky='ew')
 
+        # ---- Step 2: filter what was downloaded ----------------------- #
+        ttk.Separator(parent).grid(sticky='ew', pady=(self.px(18), 0))
+        ttk.Label(parent, text='② 篩選結果（即時）', style='Section.TLabel').grid(
+            sticky='w', pady=section_gap)
+
+        ttk.Label(parent, text='關鍵字', style='Card.TLabel').grid(sticky='w', pady=field_gap)
+        self.keyword_var = tk.StringVar()
+        self.keyword_var.trace_add('write', lambda *_: self.refresh_table())
+        ttk.Entry(parent, textvariable=self.keyword_var).grid(sticky='ew')
+        ttk.Label(parent, text='可搜尋課名、老師、教室或課號，以空白分隔多個關鍵字。',
+                  style='Muted.TLabel', justify='left').grid(sticky='w', pady=(self.px(4), 0))
+
+        ttk.Label(parent, text='系所', style='Card.TLabel').grid(sticky='w', pady=field_gap)
+        self.dept_choices = ['全部系所'] + ['{} {}'.format(code, name)
+                                         for code, name in DEPARTMENTS.items()]
+        self.dept_box = ttk.Combobox(parent, values=self.dept_choices, width=18)
+        self.dept_box.set('全部系所')
+        self.dept_box.grid(sticky='ew')
+        self.dept_box.bind('<KeyRelease>', self.on_dept_typed)
+        self.dept_box.bind('<<ComboboxSelected>>', lambda e: self.refresh_table())
+        self.dept_box.bind('<FocusIn>', self.on_dept_focus)
+        ttk.Label(parent, text='可從清單選擇，或輸入縮寫（如：資工）。',
+                  style='Muted.TLabel', justify='left').grid(sticky='w', pady=(self.px(4), 0))
+
+        ttk.Button(parent, text='清除篩選', command=self.clear_filters).grid(
+            sticky='ew', pady=(self.px(12), 0))
+
+        # Re-wrap labels when the user drags the divider.
+        labels = [w for w in parent.winfo_children() if isinstance(w, ttk.Label)]
+
+        def rewrap(event):
+            for label in labels:
+                label.configure(wraplength=max(event.width - self.px(36), self.px(80)))
+
+        parent.bind('<Configure>', rewrap)
+
+    def clear_filters(self):
+        self.dept_box.configure(values=self.dept_choices)
+        self.dept_box.set('全部系所')
+        self.keyword_var.set('')  # triggers refresh_table
+
     def build_main(self, parent):
         parent.columnconfigure(0, weight=1)
         parent.rowconfigure(1, weight=1)
 
         toolbar = ttk.Frame(parent, style='Card.TFrame')
         toolbar.grid(row=0, column=0, sticky='ew', pady=(0, self.px(10)))
-        toolbar.columnconfigure(1, weight=2)
-        toolbar.columnconfigure(3, weight=2)
-
-        ttk.Label(toolbar, text='關鍵字', style='Card.TLabel').grid(row=0, column=0, padx=(0, self.px(6)))
-        self.keyword_var = tk.StringVar()
-        self.keyword_var.trace_add('write', lambda *_: self.refresh_table())
-        keyword = ttk.Entry(toolbar, textvariable=self.keyword_var)
-        keyword.grid(row=0, column=1, sticky='ew', padx=(0, self.px(14)))
-
-        ttk.Label(toolbar, text='系所', style='Card.TLabel').grid(row=0, column=2, padx=(0, self.px(6)))
-        self.dept_choices = ['全部系所'] + ['{} {}'.format(code, name)
-                                         for code, name in DEPARTMENTS.items()]
-        self.dept_box = ttk.Combobox(toolbar, values=self.dept_choices)
-        self.dept_box.set('全部系所')
-        self.dept_box.grid(row=0, column=3, sticky='ew', padx=(0, self.px(14)))
-        self.dept_box.bind('<KeyRelease>', self.on_dept_typed)
-        self.dept_box.bind('<<ComboboxSelected>>', lambda e: self.refresh_table())
-        self.dept_box.bind('<FocusIn>', self.on_dept_focus)
-
+        toolbar.columnconfigure(1, weight=1)
+        self.toggle_button = ttk.Button(toolbar, text='◀ 收合搜尋欄', command=self.toggle_sidebar)
+        self.toggle_button.grid(row=0, column=0, sticky='w')
         self.count_label = ttk.Label(toolbar, text='', style='Count.TLabel')
-        self.count_label.grid(row=0, column=4, padx=(0, self.px(14)))
+        self.count_label.grid(row=0, column=1, sticky='e', padx=(0, self.px(14)))
         self.export_button = ttk.Button(toolbar, text='匯出 Excel', command=self.export)
-        self.export_button.grid(row=0, column=5)
+        self.export_button.grid(row=0, column=2)
 
-        ttk.Label(parent, text='提示：關鍵字可搜尋課名、老師、教室或課號，以空白分隔多個關鍵字；點欄位標題可排序；Ctrl+C 複製選取的列。',
-                  style='Muted.TLabel').grid(row=2, column=0, sticky='w', pady=(self.px(8), 0))
+        hint = ttk.Label(parent, text='提示：拖曳中間分隔線可調整搜尋欄寬度（Ctrl+B 收合／顯示）；點欄位標題可排序；Ctrl+C 複製選取的列。',
+                         style='Muted.TLabel')
+        hint.grid(row=2, column=0, sticky='w', pady=(self.px(8), 0))
+        parent.bind('<Configure>', lambda e: hint.configure(wraplength=max(e.width - self.px(30), self.px(200))), add='+')
 
         table = ttk.Frame(parent, style='Card.TFrame')
         table.grid(row=1, column=0, sticky='nsew')
