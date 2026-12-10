@@ -62,13 +62,22 @@ def read_df(local=False):
     return pd.read_csv(source, index_col=0, dtype=str, keep_default_na=False)
 
 
+def department_option(course_id):
+    """Menu label "code name", e.g. "921 電機工程學系", so the menu sorts by code."""
+    prefix = str(course_id).strip()[:3]
+    name = department_of(course_id)
+    return '{} {}'.format(prefix, '其他' if name.startswith('其他') else name)
+
+
 def prepare(course_df):
     """Clean the data and split off metadata written by run_app.py."""
     df = course_df.copy()
     for column in df.columns:
         df[column] = df[column].astype(str).str.strip()
-    if 'Department' not in df.columns:  # data crawled before the column existed
-        df['Department'] = df['Id'].apply(department_of)
+    # Always derive the department from the course id, so updates to
+    # departments.py apply without re-crawling the published data.
+    df['Department'] = df['Id'].apply(department_of)
+    df['DeptOption'] = df['Id'].apply(department_option)
     semester = df['Semester'].iloc[0] if 'Semester' in df.columns and len(df) else ''
     updated = df['Updated'].iloc[0] if 'Updated' in df.columns and len(df) else ''
     df['days'] = df['Time'].apply(lambda t: set(re.findall(r'[一二三四五六日]', t)))
@@ -135,10 +144,9 @@ def sidebar(df, semester, updated):
         st.text_input('關鍵字', key='keyword', placeholder='課名、老師、教室或課號',
                       help='以空白分隔多個關鍵字，會找出同時符合的課。')
 
-        departments = sorted(df['Department'].unique(),
-                             key=lambda name: (name.startswith('其他'), name))
+        departments = sorted(df['DeptOption'].unique())
         st.multiselect('系所', departments, key='departments', placeholder='全部系所',
-                       help='可複選；點選後輸入文字可搜尋系所名稱。')
+                       help='可複選；依系所代碼排序，點選後輸入代碼或名稱可搜尋。')
 
         st.pills('上課日', DAYS, selection_mode='multi', key='days')
         st.radio('上課日條件', DAY_MODES, key='day_mode', label_visibility='collapsed')
@@ -159,7 +167,7 @@ def apply_filters(df):
         shown = shown[shown['search'].str.contains(word, regex=False)]
     departments = st.session_state.get('departments') or []
     if departments:
-        shown = shown[shown['Department'].isin(departments)]
+        shown = shown[shown['DeptOption'].isin(departments)]
     days = set(st.session_state.get('days') or [])
     if len(days) < len(DAYS) and len(shown):
         if st.session_state.get('day_mode') == DAY_MODES[1]:
