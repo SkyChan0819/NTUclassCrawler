@@ -192,7 +192,7 @@ This part serves for people who want to deploy locally.
 2. Make sure you've installed all the required packages in the desired environment (`pipenv` uses less resources than Anaconda)
     ```sh
     pip install pipenv
-    pipenv --three
+    pipenv --python 3.12
     pipenv install --dev
     pipenv shell
     ```
