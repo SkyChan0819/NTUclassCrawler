@@ -1,10 +1,33 @@
+"""台大偷跑課表整理小工具：網頁版。
+
+Shows the pre-crawled course.csv with the same layout as the desktop GUI
+(crawl_tk.py): filters in the sidebar, a sortable table and Excel export.
+"""
+import argparse
+import io
+import re
+
 import pandas as pd
 import streamlit as st
-import numpy as np
-import re
-import argparse
-import json
-from departments import department_of
+
+from departments import department_of, matches_department
+
+APP_TITLE = '台大偷跑課表整理小工具'
+DAYS = ['一', '二', '三', '四', '五', '六']
+PERIOD_ORDER = {p: i for i, p in enumerate(
+    ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'A', 'B', 'C', 'D'])}
+
+# Same columns and headings as the desktop GUI.
+COLUMNS = {
+    'Id': '課程識別碼',
+    'Class': '班次',
+    'Title': '課程名稱',
+    'Instructor': '授課教師',
+    'Department': '系所',
+    'Classroom': '教室',
+    'Time': '時間',
+}
+EXCEL_WIDTHS = [14, 7, 32, 12, 24, 15, 28]
 
 
 def parse_args():
@@ -22,171 +45,178 @@ def semester_title(semester):
     return semester
 
 
+def time_sort_key(text):
+    """Sort "一2,3,4 三3,4" by first day, then first period."""
+    match = re.match(r'([一二三四五六日])([0-9A-D]+)', text)
+    if not match:
+        return (99, 99)
+    day = DAYS.index(match[1]) if match[1] in DAYS else 6
+    return (day, PERIOD_ORDER.get(match[2], 99))
+
+
 # Re-read the data every hour so a newly published course.csv shows up
 # without restarting the app.
 @st.cache_data(ttl=3600)
 def read_df(local=False):
-    if local:
-        try:
-            course_df = pd.read_csv('course.csv', index_col=0, dtype=str, keep_default_na=False)
-        except pd.errors.EmptyDataError:
-            print('Local course.csv not found, please try `python run_app.py --force` to fetch all data available.')
-    else:
-        course_df = pd.read_csv(
-            st.secrets['db']['url'], index_col=0, dtype=str, keep_default_na=False)
-    return course_df
+    source = 'course.csv' if local else st.secrets['db']['url']
+    return pd.read_csv(source, index_col=0, dtype=str, keep_default_na=False)
 
 
-def pre_processing(course_df):
-    course_df['Time'] = course_df.Time.apply(lambda x: x.strip())
-    course_df['Classroom'] = course_df.Classroom.apply(lambda x: x.strip())
-    course_df['raw_day'] = course_df['Time'].apply(
-        lambda x: (re.findall(r'[\u4e00-\u9fff]+', x)))
-    course_df['Day'] = course_df['raw_day'].apply(
-        lambda x: ', '.join(x))
-    # course_df['Period'] = course_df['Time'].apply(
-    #     lambda x: re.findall(r'[^\u4e00-\u9fff]+', x)[0])
-    course_df['Title'] = course_df.Title.apply(lambda x: x.strip())
-    if 'Department' in course_df.columns:
-        course_df['Department'] = course_df.Department.apply(lambda x: str(x).strip())
-    else:  # data crawled before the Department column existed
-        course_df['Department'] = course_df.Id.apply(department_of)
-    # course_df['Period'] = course_df.Period.apply(lambda x: x.strip())
-    return course_df
+def prepare(course_df):
+    """Clean the data and split off metadata written by run_app.py."""
+    df = course_df.copy()
+    for column in df.columns:
+        df[column] = df[column].astype(str).str.strip()
+    if 'Department' not in df.columns:  # data crawled before the column existed
+        df['Department'] = df['Id'].apply(department_of)
+    semester = df['Semester'].iloc[0] if 'Semester' in df.columns and len(df) else ''
+    updated = df['Updated'].iloc[0] if 'Updated' in df.columns and len(df) else ''
+    df['days'] = df['Time'].apply(lambda t: set(re.findall(r'[一二三四五六日]', t)))
+    df['search'] = df[['Id', 'Title', 'Instructor', 'Classroom', 'Time']].agg(' '.join, axis=1)
+    df['sort_key'] = df['Time'].apply(time_sort_key)
+    df = df.sort_values('sort_key', kind='stable')
+    return df, semester, updated
+
+
+def to_excel(table):
+    buffer = io.BytesIO()
+    with pd.ExcelWriter(buffer, engine='openpyxl') as writer:
+        table.to_excel(writer, index=False, sheet_name='課表')
+        sheet = writer.sheets['課表']
+        for i, width in enumerate(EXCEL_WIDTHS):
+            sheet.column_dimensions[sheet.cell(row=1, column=i + 1).column_letter].width = width
+        sheet.freeze_panes = 'A2'
+    return buffer.getvalue()
+
+
+def clear_filters():
+    st.session_state['keyword'] = ''
+    st.session_state['departments'] = []
+    st.session_state['days'] = DAYS
+    st.session_state['day_mode'] = DAY_MODES[0]
+
+
+DAY_MODES = ['上課日都在勾選範圍內', '至少一天在勾選範圍內']
+
+STYLE = """
+<style>
+/* Sidebar as a white card, like the desktop GUI. */
+section[data-testid="stSidebar"] > div { background: #ffffff; }
+section[data-testid="stSidebar"] { border-right: 1px solid #d9dce1; }
+.app-title { font-size: 1.35rem; font-weight: 700; color: #1f2937; margin: 0 0 .15rem 0; }
+.muted { color: #6b7280; font-size: .82rem; line-height: 1.5; }
+.section { font-weight: 700; font-size: .95rem; color: #1f2937; margin: .4rem 0 .2rem 0; }
+.count { color: #6b7280; font-size: .95rem; padding-top: .45rem; text-align: right; }
+.page-title { font-size: 1.6rem; font-weight: 700; color: #1f2937; margin-bottom: 0; }
+div[data-testid="stMainBlockContainer"], .block-container { padding-top: 2.2rem; }
+section[data-testid="stSidebar"] hr { margin: .7rem 0; }
+/* Weekday toggles: solid blue when selected, like the desktop GUI. */
+[data-testid="stButtonGroup"] button[data-variant="pills"] {
+    border-radius: 6px; min-width: 2.4rem; justify-content: center; }
+[data-testid="stButtonGroup"] button[data-variant="pills"][aria-pressed="true"] {
+    background: #1d4ed8; border-color: #1d4ed8; color: #ffffff; }
+[data-testid="stButtonGroup"] button[data-variant="pills"][aria-pressed="true"] * { color: #ffffff; }
+</style>
+"""
+
+
+def sidebar(df, semester, updated):
+    with st.sidebar:
+        st.markdown('<div class="app-title">{}</div>'.format(APP_TITLE), unsafe_allow_html=True)
+        info = '資料來源：台大上課教室看板'
+        if semester:
+            info += '<br>學期：{}'.format(semester_title(semester))
+        if updated:
+            info += '<br>資料更新：{}'.format(updated)
+        st.markdown('<div class="muted">{}</div>'.format(info), unsafe_allow_html=True)
+        st.divider()
+
+        st.markdown('<div class="section">篩選結果（即時）</div>', unsafe_allow_html=True)
+        st.text_input('關鍵字', key='keyword', placeholder='課名、老師、教室或課號',
+                      help='以空白分隔多個關鍵字，會找出同時符合的課。')
+
+        departments = sorted(df['Department'].unique(),
+                             key=lambda name: (name.startswith('其他'), name))
+        st.multiselect('系所', departments, key='departments', placeholder='全部系所',
+                       help='可複選；點選後輸入文字可搜尋系所名稱。')
+
+        st.pills('上課日', DAYS, selection_mode='multi', key='days')
+        st.radio('上課日條件', DAY_MODES, key='day_mode', label_visibility='collapsed')
+
+        st.button('清除篩選', on_click=clear_filters, use_container_width=True)
+
+        st.divider()
+        with st.expander('常用連結'):
+            st.markdown('- [台大課程網](https://nol.ntu.edu.tw/nol/guest/index.php)\n'
+                        '- [PTT NTUcourse 看板](https://www.ptt.cc/bbs/NTUcourse/index.html)\n'
+                        '- [Original Repo](https://github.com/hungchun0201/NTUclassCrawler)')
+
+
+def apply_filters(df):
+    shown = df
+    keywords = st.session_state.get('keyword', '').split()
+    for word in keywords:
+        shown = shown[shown['search'].str.contains(word, regex=False)]
+    departments = st.session_state.get('departments') or []
+    if departments:
+        shown = shown[shown['Department'].isin(departments)]
+    days = set(st.session_state.get('days') or [])
+    if len(days) < len(DAYS) and len(shown):
+        if st.session_state.get('day_mode') == DAY_MODES[1]:
+            mask = shown['days'].apply(lambda d: bool(d & days))
+        else:
+            mask = shown['days'].apply(lambda d: bool(d) and d <= days)
+        shown = shown[mask.astype(bool)]
+    return shown
 
 
 def main(local=False):
+    st.set_page_config(page_title=APP_TITLE, page_icon='📚', layout='wide',
+                       initial_sidebar_state='expanded')
+    st.markdown(STYLE, unsafe_allow_html=True)
 
-    st.set_page_config(
-        page_title="Simple NTU Course Viewer",
-        page_icon="🧊",
-        layout="wide",
-        initial_sidebar_state="expanded",
-    )
     with st.spinner('讀取資料中⋯'):
-        course_df = read_df(local)
-        course_df = pre_processing(course_df.copy())
+        df, semester, updated = prepare(read_df(local))
 
-    # Metadata columns written by run_app.py; not shown in the table.
-    semester = course_df['Semester'].iloc[0] if 'Semester' in course_df.columns and len(course_df) else ''
-    updated = course_df['Updated'].iloc[0] if 'Updated' in course_df.columns and len(course_df) else ''
-    course_df = course_df.drop(columns=[c for c in ('Semester', 'Updated') if c in course_df.columns])
+    if 'days' not in st.session_state:
+        clear_filters()
+    sidebar(df, semester, updated)
+    shown = apply_filters(df)
+    table = shown[list(COLUMNS)].rename(columns=COLUMNS)
 
-    if semester:
-        st.title('台大 {} 課表查詢'.format(semester_title(semester)))
+    title = '台大 {} 課表'.format(semester_title(semester)) if semester else '台大課表'
+    head, count, export = st.columns([6, 2, 1.3], vertical_alignment='center')
+    head.markdown('<div class="page-title">{}</div>'.format(title), unsafe_allow_html=True)
+    if len(shown) == len(df):
+        count.markdown('<div class="count">共 {} 門課</div>'.format(len(df)), unsafe_allow_html=True)
     else:
-        st.title('台大課表查詢')
-    if updated:
-        st.caption('資料來源：台大上課教室看板　｜　資料更新：{}'.format(updated))
+        count.markdown('<div class="count">顯示 {} / {} 門課</div>'.format(len(shown), len(df)),
+                       unsafe_allow_html=True)
+    export.download_button('匯出 Excel', data=to_excel(table) if len(table) else b'',
+                           file_name='NTU_courses_{}.xlsx'.format(semester or 'result'),
+                           mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                           disabled=not len(table), use_container_width=True)
 
-    col1, col2 = st.columns((7, 4))
-    with col1:
-        search_txt = st.text_input(
-            '輸入課程名稱/ID/老師名稱', '')
+    if len(table):
+        # Fit the height to the rows (no block of empty rows), up to 640 px.
+        height = min(640, 35 * (len(table) + 1) + 3)
+        st.dataframe(table, hide_index=True, use_container_width=True, height=height,
+                     column_config={
+                         '課程識別碼': st.column_config.TextColumn(width=105),
+                         '班次': st.column_config.TextColumn(width=55),
+                         '課程名稱': st.column_config.TextColumn(width=260),
+                         '授課教師': st.column_config.TextColumn(width=90),
+                         '系所': st.column_config.TextColumn(width=170),
+                         '教室': st.column_config.TextColumn(width=110),
+                         '時間': st.column_config.TextColumn(width=170),
+                     })
+    else:
+        st.info('沒有符合條件的課程，請調整左側的篩選條件或按「清除篩選」。')
 
-        dept_select = st.multiselect(
-            '選擇系所（可複選，可輸入關鍵字搜尋）',
-            sorted(course_df['Department'].unique()))
-
-        need_help = st.expander('需要幫忙嗎 👉')
-        with need_help:
-            st.markdown(
-                """輸入**課程名稱**或是**課程 ID** 或是**老師名稱**。不能夠同時輸入課程名稱和老師名稱。""", unsafe_allow_html=True)
-
-    with col2:
-        valid_column = course_df.drop('raw_day', axis=1).columns
-        view_options = st.multiselect(
-            '選擇檢視欄位',
-            list(valid_column),
-            list(valid_column))
-
-    days = ['一', '二', '三', '四', '五', '六', '七']
-    # days_select = [False for i in range(7)]
-
-    if 'days_select' not in st.session_state:
-        st.session_state['days_select'] = [False for i in range(7)]
-
-    def update_day(d):
-        st.session_state['days_select'][d] = not st.session_state['days_select'][d]
-
-    with st.form("date_picker"):
-        st.write("選擇上課日")
-        cols = st.columns(7)
-        for i, col in enumerate(cols):
-            st.session_state['days_select'][i] = col.checkbox(
-                days[i])
-
-        date_opt = st.radio("篩選條件", ('Subset', 'All Matched'))
-
-        # Every form must have a submit button.
-        submitted = st.form_submit_button("確認")
-        if submitted:
-            # st.write(st.session_state['days_select'])
-            days_select = st.session_state['days_select']
-            pass
-
-    other_info = st.expander('其他資訊 🔗')
-    with other_info:
-        st.markdown("""一些常用連結：
-
-+ [PTT NTUcourse 看板](https://www.ptt.cc/bbs/NTUcourse/index.html)
-+ [Original Repo](https://github.com/hungchun0201/NTUclassCrawler)
-+ [台大課程網](https://nol.ntu.edu.tw/nol/guest/index.php)
-
-<span style="font-size: 10px">* 註：僅為小型試用版，故僅用 Streamlit 簡單製作而已。若有不週全的地方，請自行修正 🙌🏾</span>
-                    """, unsafe_allow_html=True)
-
-    df = course_df
-    if dept_select:
-        df = df[df['Department'].isin(dept_select)]
-
-    def in_list(x, date_opt):
-        if date_opt == 'Subset':
-            if set(x).issubset(set(np.array(days)[st.session_state['days_select']])):
-                return True
-            else:
-                return False
-        else:
-            if set(x) == set(np.array(days)[st.session_state['days_select']]):
-                return True
-            else:
-                return False
-
-    st.write("## 課表結果")
-    with st.spinner("結果產生中⋯"):
-        if search_txt == "" and np.sum(st.session_state['days_select']) == 0:
-            display_df = df[view_options]
-        else:
-            if np.sum(st.session_state['days_select']) == 0:
-                display_df = df[(df['Title'].str.contains(search_txt) | df['Instructor'].str.contains(
-                    search_txt) | df['Id'].str.contains(search_txt))][view_options]
-            else:
-                display_df = df[(df['Title'].str.contains(search_txt) | df['Instructor'].str.contains(
-                    search_txt) | df['Id'].str.contains(search_txt)) & df['raw_day'].apply(in_list, args=(date_opt,))][view_options]
-
-    st.write("""<style>
-    tr:hover {background-color:#50536b42;
-    table {
-        max-width: -moz-fit-content;
-        max-width: fit-content;
-        white-space: nowrap;
-    }
-</style>""", unsafe_allow_html=True)
-
-    st.write(f"""<div style="overflow:scroll; justify-content: center;">
-{display_df.to_html()}
-</div>""", unsafe_allow_html=True)
-
-    # <div class="styledTable" style="overflow:scroll">
-    # </div>
-
-    st.balloons()
-    # pd.set_option('display.max_colwidth', 40)
+    st.markdown('<div class="muted">提示：點欄位標題可排序；左側搜尋欄可用左上角的箭頭收合，或拖曳邊緣調整寬度；'
+                '「匯出 Excel」會匯出目前顯示的課程。</div>', unsafe_allow_html=True)
 
 
 if __name__ == '__main__':
     args = parse_args()
-    if args.local:
-        main(local=True)
-    else:
-        main()
+    main(local=args.local)
