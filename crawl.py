@@ -6,7 +6,12 @@ import time
 import argparse
 import ast
 import json
+from concurrent.futures import ThreadPoolExecutor
 from departments import department_of, matches_department
+
+BASE_URL = 'https://gra206.aca.ntu.edu.tw/classrm/index.php/acarm/webcr-use1-new'
+REQUEST_TIMEOUT = 60  # seconds
+
 
 class Crawler():
 
@@ -31,6 +36,9 @@ class Crawler():
         self.periodKey = list(self.periodDict.keys())
         # OrderedDict(sorted(self.periodDict.items(), key=lambda t: t[0]))
         self.parser()
+        self.session = requests.Session()
+        self.session.mount('https://', requests.adapters.HTTPAdapter(
+            pool_connections=self.args.workers, pool_maxsize=self.args.workers))
 
     def parser(self):
 
@@ -62,6 +70,12 @@ class Crawler():
 
         parser.add_argument(
             "--delay-time", help="Set the delay time between each request", type=float, default=0, dest="delay")
+
+        parser.add_argument(
+            "--workers", help="Number of pages fetched at the same time (default 4)", type=int, default=4)
+
+        parser.add_argument(
+            "--retries", help="Attempts per page before giving up (default 5)", type=int, default=5)
 
         parser.add_argument(
             "-p", "--page", help="Assign the maximum page of each day.", type=int)
@@ -133,16 +147,60 @@ For example, if you type "--search-opt Title=積體電路,Classroom=電二", you
         return day + ','.join(periods)
 
     def getMaximumPage(self):
-        doc = requests.get(
-            'https://gra206.aca.ntu.edu.tw/classrm/index.php/acarm/webcr-use1-new?Type=1&page={}&SYearDDL={}&BuildingDDL={}&Week={}&Capacity=1&SelectButton=%E6%9F%A5%E8%A9%A2'
-            .format(1, self.args.semester, self.args.building, 1))
-        doc.encoding = 'UTF-8'
-        doc = doc.text
-        soup = BeautifulSoup(doc, 'html.parser')
-        table = soup.find(id="ClassTimeGV")
-        last_row = table.find_all("tr")[-1].find("td")
-        # print(last_row.findChildren())
-        self.args.page = len(last_row.findChildren())
+        for attempt in range(1, self.args.retries + 1):
+            try:
+                doc = self.session.get(BASE_URL, timeout=REQUEST_TIMEOUT, params={
+                    'Type': '1', 'page': '1', 'SYearDDL': self.args.semester,
+                    'BuildingDDL': self.args.building, 'Week': '1',
+                    'Capacity': '1', 'SelectButton': '查詢'})
+                doc.raise_for_status()
+                doc.encoding = 'UTF-8'
+                soup = BeautifulSoup(doc.text, 'html.parser')
+                table = soup.find(id="ClassTimeGV")
+                last_row = table.find_all("tr")[-1].find("td")
+                self.args.page = len(last_row.find_all())
+                return
+            except (requests.RequestException, AttributeError, IndexError) as error:
+                print("Page count: attempt {}/{} failed ({})".format(
+                    attempt, self.args.retries, error), flush=True)
+                if attempt == self.args.retries:
+                    raise
+                time.sleep(min(60, 5 * 2 ** (attempt - 1)))
+
+    def fetchPage(self, week, page):
+        """Return the timeDT list of one page, retrying when the site is slow
+        or answers with an incomplete page (it sometimes does under load)."""
+        last_error = None
+        for attempt in range(1, self.args.retries + 1):
+            try:
+                doc = self.session.get(BASE_URL, timeout=REQUEST_TIMEOUT, params={
+                    'Type': '1',
+                    'page': str(page),
+                    'SYearDDL': self.args.semester,
+                    'BuildingDDL': self.args.building,
+                    'Week': str(week),
+                    'Capacity': '1',
+                    'SelectButton': '查詢'
+                })
+                doc.raise_for_status()
+                doc.encoding = 'UTF-8'
+                soup = BeautifulSoup(doc.text, 'lxml')
+                scripts = soup.select("#ContentPlaceHolder1 > script")
+                # All course data in this page can be found in variable timeDT
+                map_search = scripts and re.search(
+                    r'timeDT\s*=\s*(.*?}])\s*;', str(scripts[0]), re.S)
+                if not map_search:
+                    raise ValueError("page has no course data (timeDT)")
+                time.sleep(self.args.delay)
+                return json.loads(map_search[1])
+            except (requests.RequestException, ValueError) as error:
+                last_error = error
+                print("Day {} page {}: attempt {}/{} failed ({})".format(
+                    week, page, attempt, self.args.retries, error), flush=True)
+                if attempt < self.args.retries:
+                    time.sleep(min(60, 5 * 2 ** (attempt - 1)))
+        raise RuntimeError("Day {} page {}: still failing after {} attempts: {}".format(
+            week, page, self.args.retries, last_error))
 
     def checkSearchOpts(self, dict):
         if(not self.args.searchOpt):
@@ -161,27 +219,13 @@ For example, if you type "--search-opt Title=積體電路,Classroom=電二", you
         if(not self.args.page):
             self.getMaximumPage()
 
-        for week in range(1, 7):  # Monday to Saturday
-            for page in range(1, self.args.page+1):
-                doc = requests.get(
-                    'https://gra206.aca.ntu.edu.tw/classrm/index.php/acarm/webcr-use1-new',
-                    params={
-                        'Type': '1',
-                        'page': str(page),
-                        'SYearDDL': self.args.semester,
-                        'BuildingDDL': self.args.building,
-                        'Week': str(week),
-                        'Capacity': '1',
-                        'SelectButton': '查詢'
-                    })
-                doc.encoding = 'UTF-8'
-                doc = doc.text
-                soup = BeautifulSoup(doc, 'lxml')
-                script = soup.select("#ContentPlaceHolder1 > script")[0]
-                # All course data in this page can be found in varaible timeDT
-                map_search = re.search(r'timeDT\s*=\s*(.*?}])\s*;', str(script), re.S)
-                # Convert to array from string
-                course_info = json.loads(map_search[1])
+        jobs = [(week, page) for week in range(1, 7)  # Monday to Saturday
+                for page in range(1, self.args.page + 1)]
+        # Fetch pages in parallel; results come back in (week, page) order, so
+        # the output is the same as a one-by-one crawl.
+        pool = ThreadPoolExecutor(max_workers=max(1, self.args.workers))
+        try:
+            for (week, page), course_info in zip(jobs, pool.map(lambda job: self.fetchPage(*job), jobs)):
                 for classroom in course_info:
                     if(len(classroom.keys())==2):
                         continue
@@ -233,7 +277,9 @@ For example, if you type "--search-opt Title=積體電路,Classroom=電二", you
 
                 print("========== Got", len(
                     class_info), "courses information, until Page", page, "and Day", week, "==========")
-                time.sleep(self.args.delay)
+        finally:
+            # Stop the remaining downloads at once if a page failed for good.
+            pool.shutdown(wait=True, cancel_futures=True)
 
         select_df = pd.DataFrame(class_info)
         if(not select_df.empty):

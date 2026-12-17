@@ -91,6 +91,8 @@ optional arguments:
   -h, --help            show this help message and exit
   --semester SEMESTER   Select the semester you want to query
   --delay-time DELAY    Set the delay time between each request
+  --workers WORKERS     Number of pages fetched at the same time (default 4)
+  --retries RETRIES     Attempts per page before giving up (default 5)
   -p PAGE, --page PAGE  Assign the maximum page of each day.
   -s [SAVE], --save [SAVE]
                         Store the result. You can specify your filename.
